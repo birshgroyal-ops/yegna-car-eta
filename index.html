@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>የኛ የመኪና እጣ — ትኬት መምረጫ</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #0b192c;
+      --card: #13294b;
+      --gold: #f5b700;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --green: #16a34a;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 14px; }
+    .header {
+      background: linear-gradient(135deg, #13294b, #1d3f73);
+      border: 1px solid rgba(245,183,0,0.35);
+      border-radius: 14px; padding: 14px; margin-bottom: 12px;
+    }
+    .header h1 { margin: 0 0 6px; font-size: 18px; color: var(--gold); }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+    .stat { background: rgba(0,0,0,0.25); padding: 8px; border-radius: 10px; text-align: center; }
+    .stat b { display: block; font-size: 14px; color: var(--gold); }
+    .stat span { font-size: 11px; color: var(--muted); }
+    .controls { display: flex; gap: 8px; margin-bottom: 10px; }
+    input, select, button {
+      border-radius: 10px; border: 1px solid rgba(255,255,255,0.15);
+      padding: 10px; font-size: 14px;
+    }
+    input { flex: 1; background: var(--card); color: var(--text); }
+    select { background: var(--card); color: var(--text); }
+    .grid {
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
+      margin-bottom: 12px;
+    }
+    .ticket {
+      padding: 10px 4px; border-radius: 8px; text-align: center;
+      font-weight: 700; font-size: 13px; cursor: pointer;
+      background: var(--card); border: 1px solid rgba(255,255,255,0.12);
+    }
+    .ticket.selected { background: var(--gold); color: #0b192c; border-color: var(--gold); }
+    .ticket.taken { background: rgba(220,38,38,0.22); color: #fca5a5; cursor: not-allowed; text-decoration: line-through; }
+    .pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .pager button { background: var(--card); color: var(--text); cursor: pointer; }
+    .checkout {
+      background: var(--card); border-radius: 14px; padding: 14px;
+      border: 1px solid rgba(245,183,0,0.3);
+    }
+    .pay-box { background: rgba(0,0,0,0.25); padding: 10px; border-radius: 10px; margin: 10px 0; font-size: 13px; line-height: 1.5; }
+    .submit-btn {
+      width: 100%; background: var(--gold); color: #0b192c;
+      font-weight: 800; border: none; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>የኛ የመኪና እጣ (Yegna Car Eta)</h1>
+    <div>የአንድ ትኬት ዋጋ: <strong>4,000 ብር</strong> | ጠቅላላ ትኬት: <strong>3,000</strong></div>
+    <div class="stats">
+      <div class="stat"><b id="selectedCount">0</b><span>የተመረጠ</span></div>
+      <div class="stat"><b id="totalBirr">0 ብር</b><span>ጠቅላላ ክፍያ</span></div>
+      <div class="stat"><b id="pageRange">0001-0100</b><span>ክልል</span></div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <input id="searchInput" type="number" min="1" max="3000" placeholder="ቁጥር ፈልግ (1-3000)" />
+    <select id="pageSelect"></select>
+  </div>
+
+  <div id="grid" class="grid"></div>
+
+  <div class="pager">
+    <button id="prevBtn">← ቀዳሚ</button>
+    <span id="pageInfo">ገጽ 1 / 30</span>
+    <button id="nextBtn">ቀጣይ →</button>
+  </div>
+
+  <div class="checkout">
+    <div><strong>የመክፈያ መመሪያ (CBE / Telebirr)</strong></div>
+    <div class="pay-box">
+      • <strong>CBE:</strong> [የባንክ ሂሳብ ቁጥርዎን እዚህ ያስገቡ]<br />
+      • <strong>Telebirr:</strong> [የቴሌብር ስልክ ቁጥርዎን እዚህ ያስገቡ]<br />
+      • ክፍያ ከፈጸሙ በኋላ የደረሰኝ ቁጥር / ፎቶ ለቦቱ ይላኩ።
+    </div>
+    <input id="buyerPhone" type="tel" placeholder="ስልክ ቁጥር (09... / 07...)" style="width:100%; margin-bottom:8px;" />
+    <button id="submitBtn" class="submit-btn">ትኬት አስይዝ (Send to Bot)</button>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) { tg.ready(); tg.expand(); }
+
+    const TOTAL_TICKETS = 3000;
+    const TICKET_PRICE = 4000;
+    const PER_PAGE = 100;
+    const TOTAL_PAGES = Math.ceil(TOTAL_TICKETS / PER_PAGE);
+
+    // ከባክንድ/JSON የሚመጡ የተያዙ ቁጥሮች ካሉ እዚህ ያስገቡ
+    const TAKEN_TICKETS = new Set([]);
+
+    let currentPage = 1;
+    const selected = new Set();
+
+    const gridEl = document.getElementById("grid");
+    const pageSelect = document.getElementById("pageSelect");
+    const pageInfo = document.getElementById("pageInfo");
+    const pageRange = document.getElementById("pageRange");
+    const selectedCountEl = document.getElementById("selectedCount");
+    const totalBirrEl = document.getElementById("totalBirr");
+
+    for (let p = 1; p <= TOTAL_PAGES; p++) {
+      const start = String((p - 1) * PER_PAGE + 1).padStart(4, "0");
+      const end = String(Math.min(p * PER_PAGE, TOTAL_TICKETS)).padStart(4, "0");
+      const opt = document.createElement("option");
+      opt.value = p;
+      opt.textContent = `${start} - ${end}`;
+      pageSelect.appendChild(opt);
+    }
+
+    function updateSummary() {
+      selectedCountEl.textContent = selected.size;
+      totalBirrEl.textContent = (selected.size * TICKET_PRICE).toLocaleString() + " ብር";
+    }
+
+    function renderGrid(highlightNum = null) {
+      gridEl.innerHTML = "";
+      const start = (currentPage - 1) * PER_PAGE + 1;
+      const end = Math.min(currentPage * PER_PAGE, TOTAL_TICKETS);
+
+      pageSelect.value = currentPage;
+      pageInfo.textContent = `ገጽ ${currentPage} / ${TOTAL_PAGES}`;
+      pageRange.textContent = `${String(start).padStart(4, "0")}-${String(end).padStart(4, "0")}`;
+
+      for (let n = start; n <= end; n++) {
+        const div = document.createElement("div");
+        div.className = "ticket";
+        div.textContent = String(n).padStart(4, "0");
+
+        if (TAKEN_TICKETS.has(n)) {
+          div.classList.add("taken");
+        } else {
+          if (selected.has(n)) div.classList.add("selected");
+          div.onclick = () => {
+            if (selected.has(n)) selected.delete(n);
+            else selected.add(n);
+            updateSummary();
+            renderGrid(highlightNum);
+          };
+        }
+        if (highlightNum === n) div.style.outline = "2px solid #fff";
+        gridEl.appendChild(div);
+      }
+    }
+
+    document.getElementById("prevBtn").onclick = () => {
+      if (currentPage > 1) { currentPage--; renderGrid(); }
+    };
+    document.getElementById("nextBtn").onclick = () => {
+      if (currentPage < TOTAL_PAGES) { currentPage++; renderGrid(); }
+    };
+    pageSelect.onchange = (e) => {
+      currentPage = Number(e.target.value);
+      renderGrid();
+    };
+    document.getElementById("searchInput").oninput = (e) => {
+      const n = Number(e.target.value);
+      if (n >= 1 && n <= TOTAL_TICKETS) {
+        currentPage = Math.ceil(n / PER_PAGE);
+        renderGrid(n);
+      }
+    };
+
+    document.getElementById("submitBtn").onclick = () => {
+      const phone = document.getElementById("buyerPhone").value.trim();
+      if (selected.size === 0) return alert("እባክዎ ቢያንስ አንድ ትኬት ቁጥር ይምረጡ።");
+      if (!phone) return alert("እባክዎ ስልክ ቁጥር ያስገቡ።");
+
+      const payload = {
+        bot: "@YegnaCarEta2026_bot",
+        tickets: Array.from(selected).sort((a, b) => a - b),
+        ticket_price: TICKET_PRICE,
+        total_amount: selected.size * TICKET_PRICE,
+        phone
+      };
+
+      if (tg && tg.sendData) {
+        tg.sendData(JSON.stringify(payload));
+      } else {
+        alert("የተመረጡ ትኬቶች: " + payload.tickets.join(", ") + "\nድምር: " + payload.total_amount.toLocaleString() + " ብር");
+      }
+    };
+
+    updateSummary();
+    renderGrid();
+  </script>
+</body>
+</html>
+
